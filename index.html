@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <title>Dashboard - Koperasi Kampus</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #f4f6f9; margin: 0; padding: 1.5rem; color: #1f2933; }
+    .container { max-width: 1000px; margin: auto; }
+    section { background: #fff; padding: 1.2rem; border-radius: 8px; margin-bottom: 1rem; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+    h2 { margin-top: 0; color: #14467a; }
+    table { width: 100%; border-collapse: collapse; margin-top: .5rem; }
+    th, td { border-bottom: 1px solid #d5dbe3; padding: .5rem; text-align: left; }
+    input, select, button { padding: .45rem .7rem; font: inherit; }
+    button { background: #14467a; color: #fff; border: none; border-radius: 4px; cursor: pointer; }
+    button:disabled { background: #9aa5b1; cursor: not-allowed; }
+    .btn-danger { background: #b42318; }
+    .btn-sec { background: #52606d; }
+    .badge-habis { background: #b42318; color: #fff; padding: 2px 6px; border-radius: 4px; font-size: .8rem; }
+    .badge-batal { color: #b42318; font-weight: bold; }
+    .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; }
+    .error { color: #b42318; font-weight: 500; }
+  </style>
+</head>
+<body>
+<div class="container">
+  <div class="row" style="justify-content: space-between; margin-bottom: 1rem;">
+    <h1>Koperasi Kampus</h1>
+    <button class="btn-sec" onclick="logout()">Logout</button>
+  </div>
+
+  <!-- 1. AI REKOMENDASI -->
+  <section>
+    <h2>Asisten AI (Rekomendasi Paket)</h2>
+    <div class="row">
+      <input id="aiKebutuhan" placeholder="Contoh: alat praktikum" style="flex:2">
+      <input id="aiBudget" type="number" placeholder="Uang pembeli (Rp)" style="flex:1">
+      <button onclick="mintaAI()">Minta Saran AI</button>
+    </div>
+    <p id="aiStatus" class="error"></p>
+    <div id="aiHasil"></div>
+  </section>
+
+  <!-- 2. DAFTAR BARANG -->
+  <section>
+    <h2>Daftar Barang</h2>
+    <div class="row">
+      <input id="cariNama" placeholder="Cari nama barang...">
+      <select id="cariKategori">
+        <option value="">Semua Kategori</option>
+        <option value="Alat Tulis">Alat Tulis</option>
+        <option value="Makanan">Makanan</option>
+        <option value="Perlengkapan Praktikum">Perlengkapan Praktikum</option>
+      </select>
+      <label><input type="checkbox" id="hampirHabis"> Hampir Habis</label>
+      <button onclick="loadBarang()">Cari</button>
+    </div>
+    <table>
+      <thead><tr><th>Nama</th><th>Kategori</th><th>Harga</th><th>Stok (Min)</th><th>Aksi</th></tr></thead>
+      <tbody id="tabelBarang"></tbody>
+    </table>
+  </section>
+
+  <!-- 3. KERANJANG -->
+  <section>
+    <h2>Keranjang Transaksi</h2>
+    <div id="keranjangList">Keranjang kosong.</div>
+    <p><strong>Total: Rp <span id="totalKeranjang">0</span></strong></p>
+    <button onclick="simpanTransaksi()">Simpan Transaksi</button>
+    <p id="trMsg" class="error"></p>
+  </section>
+
+  <!-- 4. RIWAYAT TRANSAKSI -->
+  <section>
+    <h2>Riwayat Transaksi</h2>
+    <table>
+      <thead><tr><th>ID</th><th>Waktu</th><th>Total</th><th>Status</th><th>Aksi</th></tr></thead>
+      <tbody id="tabelTransaksi"></tbody>
+    </table>
+  </section>
+
+  <!-- 5. RIWAYAT BARANG -->
+  <section id="secRiwayatBarang" hidden>
+    <h2>Riwayat Barang: <span id="namaRiwayatBarang"></span></h2>
+    <table>
+      <thead><tr><th>ID Transaksi</th><th>Waktu</th><th>Jumlah</th><th>Subtotal</th><th>Status</th></tr></thead>
+      <tbody id="tabelRiwayatBarang"></tbody>
+    </table>
+    <button class="btn-sec" style="margin-top:.5rem" onclick="document.getElementById('secRiwayatBarang').hidden=true">Tutup</button>
+  </section>
+</div>
+
+<script>
+  let keranjang = [];
+
+  async function api(url, opt = {}) {
+    const res = await fetch(url, opt);
+    if (res.status === 401) { location.href = 'login.html'; return null; }
+    return { ok: res.ok, data: await res.json() };
+  }
+
+  async function loadBarang() {
+    const q = encodeURIComponent(document.getElementById('cariNama').value);
+    const kat = encodeURIComponent(document.getElementById('cariKategori').value);
+    const hh = document.getElementById('hampirHabis').checked ? 1 : 0;
+    const r = await api(`api/barang.php?q=${q}&kategori=${kat}&hampir_habis=${hh}`);
+    if (!r) return;
+    document.getElementById('tabelBarang').innerHTML = r.data.map(b => `
+      <tr>
+        <td>${b.nama_barang} ${b.stok == 0 ? '<span class="badge-habis">HABIS</span>' : ''}</td>
+        <td>${b.kategori}</td>
+        <td>Rp ${Number(b.harga).toLocaleString('id-ID')}</td>
+        <td>${b.stok} <small>(min ${b.batas_minimum})</small></td>
+        <td>
+          <button ${b.stok == 0 ? 'disabled' : ''} onclick="tambahKeranjang(${b.id}, '${b.nama_barang}', ${b.harga}, ${b.stok})">+ Jual</button>
+          <button class="btn-sec" onclick="lihatRiwayat(${b.id}, '${b.nama_barang}')">Riwayat</button>
+        </td>
+      </tr>
+    `).join('');
+  }
+
+  function tambahKeranjang(id, nama, harga, stok) {
+    const ada = keranjang.find(i => i.barang_id == id);
+    if (ada) {
+      if (ada.jumlah + 1 > stok) return alert('Jumlah melebihi stok!');
+      ada.jumlah++;
+    } else {
+      keranjang.push({ barang_id: id, nama_barang: nama, harga: Number(harga), jumlah: 1, stok });
+    }
+    renderKeranjang();
+  }
+
+  function renderKeranjang() {
+    const el = document.getElementById('keranjangList');
+    if (!keranjang.length) {
+      el.textContent = 'Keranjang kosong.';
+      document.getElementById('totalKeranjang').textContent = '0';
+      return;
+    }
+    let total = 0;
+    el.innerHTML = keranjang.map((item, idx) => {
+      const sub = item.harga * item.jumlah;
+      total += sub;
+      return `<div class="row" style="margin:.3rem 0">
+        <span style="min-width:200px">${item.nama_barang}</span>
+        <input type="number" min="1" max="${item.stok}" value="${item.jumlah}" style="width:70px"
+          onchange="keranjang[${idx}].jumlah=Number(this.value); renderKeranjang();">
+        <span>Rp ${sub.toLocaleString('id-ID')}</span>
+        <button class="btn-danger" onclick="keranjang.splice(${idx},1); renderKeranjang();">Hapus</button>
+      </div>`;
+    }).join('');
+    document.getElementById('totalKeranjang').textContent = total.toLocaleString('id-ID');
+  }
+
+  async function simpanTransaksi() {
+    document.getElementById('trMsg').textContent = '';
+    const r = await api('api/transaksi.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: keranjang.map(i => ({ barang_id: i.barang_id, jumlah: i.jumlah })) })
+    });
+    if (!r) return;
+    if (!r.ok) return document.getElementById('trMsg').textContent = r.data.error;
+    alert('Transaksi berhasil disimpan!');
+    keranjang = [];
+    renderKeranjang();
+    loadBarang();
+    loadTransaksi();
+  }
+
+  async function loadTransaksi() {
+    const r = await api('api/transaksi.php');
+    if (!r) return;
+    document.getElementById('tabelTransaksi').innerHTML = r.data.map(t => `
+      <tr>
+        <td>#${t.id}</td>
+        <td>${t.created_at}</td>
+        <td>Rp ${Number(t.total_harga).toLocaleString('id-ID')}</td>
+        <td class="${t.status==='dibatalkan'?'badge-batal':''}">${t.status}</td>
+        <td>${t.status === 'selesai' ? `<button class="btn-danger" onclick="batalTransaksi(${t.id})">Batalkan</button>` : '-'}</td>
+      </tr>
+    `).join('');
+  }
+
+  async function batalTransaksi(id) {
+    if (!confirm('Batalkan transaksi #' + id + '? Stok akan dikembalikan.')) return;
+    const r = await api('api/transaksi_batal.php', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ transaksi_id: id })
+    });
+    if (r && r.ok) { loadBarang(); loadTransaksi(); }
+    else alert(r?.data?.error || 'Gagal membatalkan');
+  }
+
+  async function lihatRiwayat(id, nama) {
+    const r = await api('api/barang_riwayat.php?id=' + id);
+    if (!r) return;
+    document.getElementById('namaRiwayatBarang').textContent = nama;
+    document.getElementById('tabelRiwayatBarang').innerHTML = r.data.length
+      ? r.data.map(d => `<tr><td>#${d.transaksi_id}</td><td>${d.created_at}</td><td>${d.jumlah}</td><td>Rp ${Number(d.subtotal).toLocaleString('id-ID')}</td><td class="${d.status==='dibatalkan'?'badge-batal':''}">${d.status}</td></tr>`).join('')
+      : '<tr><td colspan="5">Belum ada riwayat.</td></tr>';
+    document.getElementById('secRiwayatBarang').hidden = false;
+  }
+
+  async function mintaAI() {
+    document.getElementById('aiStatus').textContent = 'Meminta saran AI...';
+    document.getElementById('aiHasil').innerHTML = '';
+    const r = await api('api/ai_rekomendasi.php', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        kebutuhan: document.getElementById('aiKebutuhan').value,
+        budget: Number(document.getElementById('aiBudget').value)
+      })
+    });
+    if (!r) return;
+    if (!r.ok) {
+      document.getElementById('aiStatus').textContent = r.data.error || 'AI gangguan, silakan pilih manual.';
+      return;
+    }
+    document.getElementById('aiStatus').textContent = '';
+    const list = r.data.rekomendasi || [];
+    document.getElementById('aiHasil').innerHTML = `
+      <p>Saran total: <strong>Rp ${Number(r.data.total_harga).toLocaleString('id-ID')}</strong> (sisa Rp ${Number(r.data.sisa_uang).toLocaleString('id-ID')})</p>
+      <ul>${list.map(i => `<li>${i.nama_barang} x${i.jumlah} (Rp ${Number(i.subtotal).toLocaleString('id-ID')})</li>`).join('')}</ul>
+      <button onclick='pakaiSaranAI(${JSON.stringify(list)})'>Masukkan ke Keranjang (bisa diedit)</button>
+    `;
+  }
+
+  function pakaiSaranAI(list) {
+    list.forEach(i => {
+      keranjang.push({ barang_id: i.barang_id, nama_barang: i.nama_barang, harga: i.harga, jumlah: i.jumlah, stok: 999 });
+    });
+    renderKeranjang();
+  }
+
+  async function logout() {
+    await fetch('api/logout.php', { method: 'POST' });
+    location.href = 'login.html';
+  }
+
+  loadBarang();
+  loadTransaksi();
+</script>
+</body>
+</html>
